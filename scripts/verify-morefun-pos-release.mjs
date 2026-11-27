@@ -1,4 +1,5 @@
 import {execFileSync,spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {closeSync,existsSync,mkdirSync,openSync,readFileSync,writeFileSync,writeSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {parseArgs} from 'node:util';
@@ -145,6 +146,31 @@ delete env.MFP_CUSTOMER_OWNER_LIVE_AUTHORITY;
 delete env.MFP_CUSTOMER_ACCEPTANCE_PREVIEW;
 const completedSetups=new Set();
 
+function logBrowserFailures(name,workingDirectory){
+  const reportFile=join(workingDirectory,'artifacts','results.json');
+  if(!existsSync(reportFile))return;
+  const pending=[...JSON.parse(readFileSync(reportFile,'utf8')).suites];
+  const failures=[];
+  const checks=['toBeVisible','toBeHidden','toHaveCount','toHaveText','toContainText','toBeEnabled','toHaveAttribute','toHaveValue'];
+  while(pending.length){
+    const suite=pending.shift();
+    pending.push(...(suite.suites??[]));
+    for(const spec of suite.specs??[]){
+      const unexpected=spec.tests.filter(test=>test.status==='unexpected');
+      if(!unexpected.length)continue;
+      const identity=spec.file.split(sep).join('/')+':'+spec.line+':'+spec.title;
+      const id=createHash('sha256').update(identity).digest('hex').slice(0,16);
+      const errors=unexpected.flatMap(test=>test.results.flatMap(result=>result.errors??[]))
+        .map(error=>error.message??'').join('\n');
+      const check=checks.find(matcher=>errors.includes(matcher))??null;
+      const timedOut=unexpected.some(test=>test.results.some(result=>result.status==='timedOut'));
+      // The public Builder log uses only hashes and allowlisted failure types.
+      failures.push({id,check,timedOut});
+    }
+  }
+  if(failures.length)console.log(name+' browser failures: '+JSON.stringify(failures));
+}
+
 function runCase(name,plan){
   const logDir=join(output,'logs',name);
   mkdirSync(logDir,{recursive:true});
@@ -179,6 +205,7 @@ function runCase(name,plan){
       const passed=child.status===0&&!child.error;
       commands.push({name:label,status:passed?'passed':'failed',exitCode:child.status,elapsedMs:Date.now()-start});
       console.log(name+' / '+label+': '+(passed?'PASS':'FAIL'));
+      if(project&&!passed)logBrowserFailures(name,workingDirectory);
       return passed;
     }finally{
       closeSync(log);
