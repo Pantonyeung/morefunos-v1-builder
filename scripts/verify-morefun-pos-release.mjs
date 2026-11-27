@@ -1,6 +1,6 @@
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {closeSync,existsSync,mkdirSync,openSync,readFileSync,writeFileSync,writeSync} from 'node:fs';
+import {closeSync,existsSync,mkdirSync,openSync,readFileSync,readdirSync,writeFileSync,writeSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {parseArgs} from 'node:util';
 
@@ -93,9 +93,25 @@ const expectedSha=options.sha;
 const output=resolve(options.output);
 const reportPath=name=>join(output,name+'.json');
 
+function latestReportPath(name){
+  const prefix='morefun-pos-full-'+name+'-'+expectedSha+'-attempt-';
+  let latestAttempt=0;
+  let latestPath=reportPath(name);
+  for(const directory of readdirSync(output,{withFileTypes:true})){
+    if(!directory.isDirectory()||!directory.name.startsWith(prefix))continue;
+    const rawAttempt=directory.name.slice(prefix.length);
+    if(!/^[1-9]\d*$/.test(rawAttempt))continue;
+    const attempt=Number(rawAttempt);
+    if(!Number.isSafeInteger(attempt)||attempt<=latestAttempt)continue;
+    latestAttempt=attempt;
+    latestPath=join(output,directory.name,name+'.json');
+  }
+  return latestPath;
+}
+
 function collect(){
   const cases=Object.entries(plans).map(([name,plan])=>{
-    const path=reportPath(name);
+    const path=latestReportPath(name);
     if(!existsSync(path))return {name,passed:false,reason:'Result missing'};
     const evidence=JSON.parse(readFileSync(path,'utf8'));
     if(evidence.name!==name||evidence.sourceSha!==expectedSha)return {name,passed:false,reason:'Wrong source or check'};
