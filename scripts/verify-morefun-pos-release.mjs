@@ -194,7 +194,7 @@ function runCase(name,plan){
     const parameters=useNpm&&npmCli?[npmCli,...commandArgs]:commandArgs;
     const start=Date.now();
     const customerBrowser=name==='browser-customer-full'&&label==='Complete Customer browser suite';
-    const reportFile=customerBrowser?join(logDir,'customer-browser-results.json'):join(workingDirectory,'artifacts','results.json');
+    const reportFile=customerBrowser?join(logDir,'customer-browser-results.json'):join(commandDirectory,'artifacts','results.json');
     const commandEnv=preview?{...env,MFP_CUSTOMER_ACCEPTANCE_PREVIEW:'1'}:env;
     try{
       const child=spawnSync(executable,parameters,{
