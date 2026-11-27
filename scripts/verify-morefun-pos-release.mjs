@@ -175,12 +175,20 @@ function logBrowserFailures(name,reportFile){
       if(!unexpected.length)continue;
       const identity=spec.file.split(sep).join('/')+':'+spec.line+':'+spec.title;
       const id=createHash('sha256').update(identity).digest('hex').slice(0,16);
-      const errors=unexpected.flatMap(test=>test.results.flatMap(result=>result.errors??[]))
-        .map(error=>error.message??'').join('\n');
-      const check=checks.find(matcher=>errors.includes(matcher))??null;
+      const errors=unexpected.flatMap(test=>test.results.flatMap(result=>result.errors??[]));
+      const check=checks.find(matcher=>errors.some(error=>error.message?.includes(matcher)))??null;
+      const lines=new Set();
+      for(const error of errors){
+        const location=error.location;
+        if(Number.isSafeInteger(location?.line)&&location.file?.replaceAll('\\','/').endsWith('/'+spec.file))lines.add(location.line);
+        for(const frame of (error.stack??'').split('\n')){
+          const frameLocation=frame.replaceAll('\\','/').match(/^(.*):(\d+):\d+\)?\s*$/);
+          if(frameLocation?.[1].endsWith('/'+spec.file))lines.add(Number(frameLocation[2]));
+        }
+      }
       const timedOut=unexpected.some(test=>test.results.some(result=>result.status==='timedOut'));
-      // The public Builder log uses only hashes and allowlisted failure types.
-      failures.push({id,check,timedOut});
+      // Public logs only include hashes, numeric test lines, and allowlisted failure types.
+      failures.push({id,check,timedOut,lines:[...lines]});
     }
   }
   if(failures.length)console.log(name+' browser failures: '+JSON.stringify(failures));
