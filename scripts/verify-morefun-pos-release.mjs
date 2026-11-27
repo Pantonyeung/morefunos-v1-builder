@@ -9,7 +9,8 @@ const carrier=store+'/carrier/windows';
 const keeta=store+'/integrations/keeta';
 const applications=['v2local','v2admin','customer','v2owner'].map(name=>store+'/'+name);
 const testDependencies=['production',...applications];
-const browserDependencies=['production/e2e',...testDependencies];
+const e2e='production/e2e';
+const browserDependencies=[e2e,...testDependencies];
 const extraCustomerTests=[
   'customer-epay-r1.checks.mjs',
   'menu-selection-transfer.checks.mjs',
@@ -56,7 +57,10 @@ const plans=Object.fromEntries([
         node('Customer presentation',customer,'node_modules/vitest/vitest.mjs','run','test/presentation-render.test.tsx','--maxWorkers=4'),
         npm('Complete Customer browser suite',customer,'run','test:visual','--','test/.*\\.spec\\.ts$','--workers=2','--reporter=line'),
       ]:
-      [storeTest('Isolated E2E project with network guard','e2e',surface)],
+      [
+        {...node('Browser network guard',e2e,'--test','test/network-policy.test.mjs'),requiredToContinue:true},
+        {name:'Isolated E2E browser project',cwd:e2e,project:surface},
+      ],
   }]),
   ['keeta',{
     checks:[npm('Keeta contracts',keeta,'test'),npm('Keeta source build',keeta,'run','build')],
@@ -146,15 +150,27 @@ function runCase(name,plan){
   mkdirSync(logDir,{recursive:true});
   const commands=[];
   function run(command){
-    const {name:label,cwd,args,preview}=command;
+    const {name:label,cwd,args,preview,project}=command;
+    const commandDirectory=resolve(source,cwd);
+    // Legacy relative screenshots must resolve under the evidence directory.
+    const workingDirectory=project?join(logDir,'browser-artifacts'):commandDirectory;
+    let commandArgs=args;
+    if(project){
+      mkdirSync(workingDirectory,{recursive:true});
+      commandArgs=[
+        join(commandDirectory,'node_modules/@playwright/test/cli.js'),
+        'test','--config='+join(commandDirectory,'playwright.config.ts'),'--project='+project,
+        '--output='+join(workingDirectory,'results'),
+      ];
+    }
     const log=openSync(join(logDir,String(commands.length+1)+'.log'),'w');
     const useNpm=command.npm;
     const executable=useNpm&&!npmCli?'npm':process.execPath;
-    const parameters=useNpm&&npmCli?[npmCli,...args]:args;
+    const parameters=useNpm&&npmCli?[npmCli,...commandArgs]:commandArgs;
     const start=Date.now();
     try{
       const child=spawnSync(executable,parameters,{
-        cwd:resolve(source,cwd),
+        cwd:workingDirectory,
         env:preview?{...env,MFP_CUSTOMER_ACCEPTANCE_PREVIEW:'1'}:env,
         stdio:['ignore',log,log],
         timeout:40*60*1000,
@@ -182,8 +198,15 @@ function runCase(name,plan){
     if(passed)completedSetups.add(command.name);
     return passed;
   });
-  if(available)plan.checks.forEach(run);
-  else commands.push(...plan.checks.map(check=>({name:check.name,status:'blocked'})));
+  let ready=available;
+  for(const check of plan.checks){
+    if(!ready){
+      commands.push({name:check.name,status:'blocked'});
+      continue;
+    }
+    const passed=run(check);
+    if(check.requiredToContinue)ready=passed;
+  }
   const clean=git('rev-parse','HEAD')===expectedSha&&!git('status','--porcelain');
   const passed=available&&clean&&commands.every(command=>command.status==='passed');
   const report={name,sourceSha:expectedSha,passed,node:process.version,platform:process.platform,checkoutClean:clean,commands};
