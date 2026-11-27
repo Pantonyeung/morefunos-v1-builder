@@ -58,6 +58,18 @@ Execution:
 ## Evidence boundary
 Builder PASS can establish only the evidence rung actually executed for the exact V1 SHA. It does not automatically establish Runtime / Install / Device / Hardware / Operational / Production / Owner acceptance.
 
+## MoreFun POS full release checks
+
+Dispatch `verify-v2-core-bootstrap.yml` with `scope=full` and the exact private MoreFun POS source SHA. The full run uses Node 24 and applies the same test, build, browser, Keeta and Windows Carrier checks as MoreFun POS `Connectivity full CI`. The artifact `full-release-report-<sha>` contains outcomes for all 17 checks. The public Builder uploads status metadata only.
+
+Run the same commands on a clean local MoreFun POS checkout by calling this script from the Builder checkout. Use a fresh evidence directory outside the source worktree.
+
+```sh
+node scripts/verify-morefun-pos-release.mjs --source "<MoreFun POS checkout>" --sha "<exact SHA>" --output "<evidence directory>" --install
+```
+
+Use Node 24. With dependencies and Chromium already installed, omit `--install`. Local logs and `full-release-report.json` show the observed operating system and the result of each check. Run Windows Carrier checks on Windows. To run just one check, use `--matrix` to list the names and pass its name to `--case`.
+
 ## Native / OTA
 The accepted Android Carrier remains governed by D-090 and is not rebuilt for ordinary UI/Business Runtime changes.
 Approved Runtime `.mfos` verification/release/OTA publication workflows also execute from Builder while Product/Runtime authority remains in V1.

@@ -6,6 +6,10 @@ on:
       source_sha:
         required: true
         type: string
+      scope:
+        required: false
+        type: string
+        default: core
     secrets:
       MOREFUN_POS_SOURCE_READ_TOKEN:
         required: true
@@ -15,13 +19,26 @@ on:
         description: Exact 40-character morefunos/morefun-pos commit SHA
         required: true
         type: string
+      scope:
+        description: Verification coverage
+        type: choice
+        default: core
+        options: [core, full]
 
 permissions:
   contents: read
 
 jobs:
+  full:
+    if: github.actor == 'Pantonyeung' && inputs.scope == 'full'
+    uses: ./.github/workflows/verify-morefun-pos-full.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+    secrets:
+      MOREFUN_POS_SOURCE_READ_TOKEN: ${{ secrets.MOREFUN_POS_SOURCE_READ_TOKEN }}
+
   verify:
-    if: github.actor == 'Pantonyeung'
+    if: github.actor == 'Pantonyeung' && inputs.scope != 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

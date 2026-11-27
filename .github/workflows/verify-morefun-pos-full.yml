@@ -1,0 +1,123 @@
+name: MoreFun POS full release checks
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+    secrets:
+      MOREFUN_POS_SOURCE_READ_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - name: Checkout Builder definition
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validate the requested source and prepare checks
+        id: matrix
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          MATRIX="$(node scripts/verify-morefun-pos-release.mjs --matrix)"
+          printf 'value=%s\n' "$MATRIX" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout Builder definition
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Checkout exact private MoreFun POS source
+        uses: actions/checkout@v7
+        with:
+          repository: morefunos/morefun-pos
+          ref: ${{ inputs.source_sha }}
+          token: ${{ secrets.MOREFUN_POS_SOURCE_READ_TOKEN }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Run release checks
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CASE_NAME: ${{ matrix.name }}
+          EVIDENCE: ${{ runner.temp }}/morefun-pos-release
+        run: |
+          node scripts/verify-morefun-pos-release.mjs --source source --sha "$SOURCE_SHA" \
+            --case "$CASE_NAME" --output "$EVIDENCE" --install
+      - name: Upload result metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: morefun-pos-full-${{ matrix.name }}-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/morefun-pos-release/${{ matrix.name }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  full-release-tests:
+    name: Full release tests
+    needs: checks
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Builder definition
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Download result metadata
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: morefun-pos-full-*-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/morefun-pos-release
+          merge-multiple: true
+      - name: Require every full release check to pass
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILDER_CHECKS_RESULT: ${{ needs.checks.result }}
+          EVIDENCE: ${{ runner.temp }}/morefun-pos-release
+        run: |
+          node scripts/verify-morefun-pos-release.mjs --collect --sha "$SOURCE_SHA" --output "$EVIDENCE"
+      - name: Upload full release report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-release-report-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/morefun-pos-release/full-release-report.json
+          if-no-files-found: error
+          retention-days: 7
