@@ -56,7 +56,7 @@ const plans=Object.fromEntries([
     checks:surface==='customer-full'?
       [
         node('Customer presentation',customer,'node_modules/vitest/vitest.mjs','run','test/presentation-render.test.tsx','--maxWorkers=4'),
-        npm('Complete Customer browser suite',customer,'run','test:visual','--','test/.*\\.spec\\.ts$','--workers=2','--reporter=line'),
+        npm('Complete Customer browser suite',customer,'run','test:visual','--','test/.*\\.spec\\.ts$','--workers=2','--reporter=line,json'),
       ]:
       [
         {...node('Browser network guard',e2e,'--test','test/network-policy.test.mjs'),requiredToContinue:true},
@@ -146,8 +146,7 @@ delete env.MFP_CUSTOMER_OWNER_LIVE_AUTHORITY;
 delete env.MFP_CUSTOMER_ACCEPTANCE_PREVIEW;
 const completedSetups=new Set();
 
-function logBrowserFailures(name,workingDirectory){
-  const reportFile=join(workingDirectory,'artifacts','results.json');
+function logBrowserFailures(name,reportFile){
   if(!existsSync(reportFile))return;
   const pending=[...JSON.parse(readFileSync(reportFile,'utf8')).suites];
   const failures=[];
@@ -194,10 +193,13 @@ function runCase(name,plan){
     const executable=useNpm&&!npmCli?'npm':process.execPath;
     const parameters=useNpm&&npmCli?[npmCli,...commandArgs]:commandArgs;
     const start=Date.now();
+    const customerBrowser=name==='browser-customer-full'&&label==='Complete Customer browser suite';
+    const reportFile=customerBrowser?join(logDir,'customer-browser-results.json'):join(workingDirectory,'artifacts','results.json');
+    const commandEnv=preview?{...env,MFP_CUSTOMER_ACCEPTANCE_PREVIEW:'1'}:env;
     try{
       const child=spawnSync(executable,parameters,{
         cwd:workingDirectory,
-        env:preview?{...env,MFP_CUSTOMER_ACCEPTANCE_PREVIEW:'1'}:env,
+        env:customerBrowser?{...commandEnv,PLAYWRIGHT_JSON_OUTPUT_FILE:reportFile}:commandEnv,
         stdio:['ignore',log,log],
         timeout:40*60*1000,
       });
@@ -205,7 +207,7 @@ function runCase(name,plan){
       const passed=child.status===0&&!child.error;
       commands.push({name:label,status:passed?'passed':'failed',exitCode:child.status,elapsedMs:Date.now()-start});
       console.log(name+' / '+label+': '+(passed?'PASS':'FAIL'));
-      if(project&&!passed)logBrowserFailures(name,workingDirectory);
+      if(!passed&&(project||customerBrowser))logBrowserFailures(name,reportFile);
       return passed;
     }finally{
       closeSync(log);
